@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journal</title>
+<style>
+  html, body {
+    margin: 0;
+    background: #111;
+    color: #ddd;
+  }
+  body {
+    font: 16px/1.5 ui-monospace, Consolas, monospace;
+  }
+  main {
+    max-width: 70ch;
+    margin: 2rem auto;
+    padding: 0 1rem 4rem;
+  }
+  section {
+    margin: 0 0 1.5rem;
+  }
+  h1 {
+    margin: 0;
+    font: inherit;
+    font-weight: normal;
+    font-size: calc(1em + 3pt);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.15em;
+  }
+  h1[data-heading] {
+    cursor: pointer;
+  }
+  main > h1 {
+    padding-top: 4.5rem;
+  }
+  button.picked {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.15em;
+  }
+  .entry-line {
+    display: flex;
+    align-items: baseline;
+    gap: 1.5rem;
+  }
+  .name-line {
+    display: flex;
+    align-items: baseline;
+    gap: 1ch;
+  }
+  .name-line textarea {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  textarea {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    resize: none;
+    outline: none;
+    overflow: hidden;
+    min-height: 1.5em;
+  }
+  button {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  #journal p {
+    margin: 1.5rem 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+  }
+  .names textarea {
+    margin-top: 0;
+  }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="name-line">
+      <h1 data-heading="values" role="button" tabindex="0">Values</h1>
+      <textarea data-list="values" rows="1" spellcheck="false" aria-label="Add a value"></textarea>
+    </div>
+    <div class="names" data-names="values"></div>
+  </section>
+  <section>
+    <div class="name-line">
+      <h1 data-heading="goals" role="button" tabindex="0">Goals</h1>
+      <textarea data-list="goals" rows="1" spellcheck="false" aria-label="Add a goal"></textarea>
+    </div>
+    <div class="names" data-names="goals"></div>
+  </section>
+  <section>
+    <div class="name-line">
+      <h1 data-heading="habits" role="button" tabindex="0">Habits</h1>
+      <textarea data-list="habits" rows="1" spellcheck="false" aria-label="Add a habit"></textarea>
+    </div>
+    <div class="names" data-names="habits"></div>
+  </section>
+  <section>
+    <div class="entry-line">
+      <h1>Entry</h1>
+      <button type="button" id="submit">Submit</button>
+    </div>
+    <textarea data-key="entry" rows="1" spellcheck="false"></textarea>
+  </section>
+  <h1>Journal</h1>
+  <div id="journal"></div>
+</main>
+<script>
+  const KEY = "simple-journal";
+  const FIELDS = ["values", "goals", "habits", "entry"];
+  const LISTS = ["values", "goals", "habits"];
+  const DATE_LINE = /^\d{1,2}\/\d{1,2}\/\d{4}\n/;
+  const entryArea = document.querySelector('[data-key="entry"]');
+  const submitBtn = document.getElementById("submit");
+  const journal = document.getElementById("journal");
+
+  function dateLine() {
+    const now = new Date();
+    return `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
+  }
+
+  function stripEntryDate(text) {
+    const value = typeof text === "string" ? text : "";
+    const match = value.match(DATE_LINE);
+    if (match) return value.slice(match[0].length);
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(value)) return "";
+    return value;
+  }
+
+  function withJournalDate(text) {
+    if (DATE_LINE.test(text)) return text;
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(text)) return text + "\n";
+    return dateLine() + "\n" + text;
+  }
+
+  function blankDescriptions() {
+    return { values: [], goals: [], habits: [] };
+  }
+
+  function blankCounts() {
+    return { values: [], goals: [], habits: [] };
+  }
+
+  function blankScreen() {
+    return {
+      values: "",
+      goals: "",
+      habits: "",
+      entry: "",
+      descriptions: blankDescriptions(),
+      counts: blankCounts(),
+    };
+  }
+
+  function descriptionsFrom(lists, saved, maps) {
+    const descriptions = blankDescriptions();
+    LISTS.forEach((section) => {
+      const names = namesFrom(lists[section] || "");
+      const arr = saved && Array.isArray(saved[section]) ? saved[section] : null;
+      const map = maps && maps[section] && typeof maps[section] === "object" && !Array.isArray(maps[section])
+        ? maps[section]
+        : null;
+      descriptions[section] = names.map((name, i) => {
+        if (arr && typeof arr[i] === "string") return arr[i];
+        if (map && typeof map[name] === "string") return map[name];
+        return "";
+      });
+    });
+    return descriptions;
+  }
+
+  function countsFrom(lists, saved) {
+    const counts = blankCounts();
+    LISTS.forEach((section) => {
+      const names = namesFrom(lists[section] || "");
+      const arr = saved && Array.isArray(saved[section]) ? saved[section] : null;
+      counts[section] = names.map((_, i) => {
+        const n = arr ? Number(arr[i]) : 0;
+        return Number.isInteger(n) && n >= 0 ? n : 0;
+      });
+    });
+    return counts;
+  }
+
+  function screenFrom(obj) {
+    const screen = {
+      values: "",
+      goals: "",
+      habits: "",
+      entry: "",
+      descriptions: blankDescriptions(),
+      counts: blankCounts(),
+    };
+    if (!obj || typeof obj !== "object") return screen;
+    FIELDS.forEach((key) => {
+      screen[key] = typeof obj[key] === "string" ? obj[key] : "";
+    });
+    screen.descriptions = descriptionsFrom(screen, obj.descriptions, obj.details);
+    screen.counts = countsFrom(screen, obj.counts);
+    return screen;
+  }
+
+  function namesFrom(text) {
+    return text.split(",").map((name) => name.trim()).filter(Boolean);
+  }
+
+  function entriesFromScreens(screens, index) {
+    const entries = [];
+    for (let i = screens.length - 1; i >= 0; i--) {
+      if (i === index) continue;
+      const text = screens[i].entry;
+      if (text) entries.push(text);
+    }
+    return entries;
+  }
+
+  function savedEntries(raw, screens, index) {
+    const entries = Array.isArray(raw.entries)
+      ? raw.entries.filter((item) => typeof item === "string" && item)
+      : entriesFromScreens(screens, index);
+    return entries.map(withJournalDate);
+  }
+
+  function loadState() {
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem(KEY));
+    } catch {
+      raw = null;
+    }
+    if (raw && raw.screen && typeof raw.screen === "object") {
+      const screen = screenFrom(raw.screen);
+      screen.entry = stripEntryDate(screen.entry);
+      return { screen, entries: savedEntries(raw, [screen], 0) };
+    }
+    if (raw && Array.isArray(raw.screens)) {
+      const screens = raw.screens.map(screenFrom);
+      if (screens.length === 0) screens.push(blankScreen());
+      let index = Number.isInteger(raw.index) ? raw.index : 0;
+      if (index < 0 || index >= screens.length) index = 0;
+      const screen = screens[index];
+      screen.entry = stripEntryDate(screen.entry);
+      return { screen, entries: savedEntries(raw, screens, index) };
+    }
+    const screen = screenFrom(raw);
+    screen.entry = stripEntryDate(screen.entry);
+    return { screen, entries: [] };
+  }
+
+  const CHUNK = 40;
+  let state = loadState();
+  let openSection = null;
+  let selected = new Set();
+  let drawn = 0;
+
+  function fit(el) {
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }
+
+  function persist() {
+    localStorage.setItem(KEY, JSON.stringify(state));
+  }
+
+  function readForm() {
+    const screen = state.screen;
+    return {
+      values: screen.values,
+      goals: screen.goals,
+      habits: screen.habits,
+      descriptions: screen.descriptions,
+      counts: screen.counts,
+      entry: stripEntryDate(entryArea.value),
+    };
+  }
+
+  function selectionKey(section, index) {
+    return section + ":" + index;
+  }
+
+  function ensureParallel(screen, section, length) {
+    while (screen.descriptions[section].length < length) screen.descriptions[section].push("");
+    while (screen.counts[section].length < length) screen.counts[section].push(0);
+  }
+
+  function nameLabel(section, index, name) {
+    const count = state.screen.counts[section][index] || 0;
+    const text = name + "(" + count + ")";
+    if (section !== "habits") return document.createTextNode(text);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    if (selected.has(selectionKey(section, index))) button.classList.add("picked");
+    button.addEventListener("click", () => {
+      const key = selectionKey(section, index);
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      renderLists();
+    });
+    return button;
+  }
+
+  function descriptionBox(section, index) {
+    const box = document.createElement("textarea");
+    box.rows = 1;
+    box.spellcheck = false;
+    box.value = state.screen.descriptions[section][index] || "";
+    box.addEventListener("input", () => {
+      fit(box);
+      state.screen.descriptions[section][index] = box.value;
+      persist();
+    });
+    return box;
+  }
+
+  function renderList(section) {
+    const root = document.querySelector(`[data-names="${section}"]`);
+    const screen = state.screen;
+    const names = namesFrom(screen[section]);
+    ensureParallel(screen, section, names.length);
+    root.replaceChildren();
+    if (openSection === section) {
+      names.forEach((name, i) => {
+        const line = document.createElement("div");
+        line.appendChild(nameLabel(section, i, name));
+        line.appendChild(document.createTextNode(" "));
+        if (section === "goals") {
+          const complete = document.createElement("button");
+          complete.type = "button";
+          complete.textContent = "Complete";
+          complete.addEventListener("click", () => completeGoal(i));
+          line.appendChild(complete);
+          line.appendChild(document.createTextNode(" "));
+        }
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", () => deleteName(section, i));
+        line.appendChild(remove);
+        root.appendChild(line);
+        const box = descriptionBox(section, i);
+        root.appendChild(box);
+        fit(box);
+        root.appendChild(document.createElement("br"));
+      });
+      return;
+    }
+    names.forEach((name, i) => {
+      if (i > 0) root.appendChild(document.createTextNode(", "));
+      root.appendChild(nameLabel(section, i, name));
+    });
+  }
+
+  function renderLists() {
+    LISTS.forEach(renderList);
+  }
+
+  function descriptionCalls(description, entityName) {
+    const tag = "#" + entityName;
+    let from = 0;
+    while (from <= description.length - tag.length) {
+      const at = description.indexOf(tag, from);
+      if (at === -1) return false;
+      const after = description.charAt(at + tag.length);
+      if (!after || !/[A-Za-z0-9]/.test(after)) return true;
+      from = at + tag.length;
+    }
+    return false;
+  }
+
+  function completeGoal(index) {
+    const screen = state.screen;
+    const goals = namesFrom(screen.goals);
+    const name = goals[index];
+    if (!name) return;
+    const description = screen.descriptions.goals[index] || "";
+    const count = screen.counts.goals[index] || 0;
+    const values = namesFrom(screen.values);
+    ensureParallel(screen, "values", values.length);
+    values.forEach((valueName, i) => {
+      if (!descriptionCalls(description, valueName)) return;
+      screen.counts.values[i] += count;
+    });
+    let entry = dateLine() + "\n" + name + "(" + count + "): Goal Complete!";
+    if (description) entry += "\n" + description;
+    prependJournalEntry(entry);
+    deleteName("goals", index);
+  }
+
+  function deleteName(section, index) {
+    const screen = state.screen;
+    const names = namesFrom(screen[section]);
+    names.splice(index, 1);
+    screen[section] = names.join(", ");
+    screen.descriptions[section].splice(index, 1);
+    screen.counts[section].splice(index, 1);
+    const next = new Set();
+    selected.forEach((key) => {
+      const splitAt = key.indexOf(":");
+      const sectionKey = key.slice(0, splitAt);
+      const i = Number(key.slice(splitAt + 1));
+      if (sectionKey !== section) next.add(key);
+      else if (i < index) next.add(key);
+      else if (i > index) next.add(selectionKey(section, i - 1));
+    });
+    selected = next;
+    persist();
+    renderLists();
+  }
+
+  function journalParagraph(text) {
+    const line = document.createElement("p");
+    line.textContent = text;
+    return line;
+  }
+
+  function nearJournalEnd() {
+    return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 240;
+  }
+
+  function appendJournalChunk() {
+    const next = state.entries.slice(drawn, drawn + CHUNK);
+    next.forEach((text) => journal.appendChild(journalParagraph(text)));
+    drawn += next.length;
+  }
+
+  function revealJournal() {
+    let guard = 0;
+    while (drawn < state.entries.length && nearJournalEnd() && guard < 20) {
+      appendJournalChunk();
+      guard += 1;
+    }
+  }
+
+  function fillJournal() {
+    journal.replaceChildren();
+    drawn = 0;
+    revealJournal();
+  }
+
+  function prependJournalEntry(text) {
+    state.entries.unshift(text);
+    const line = journalParagraph(text);
+    if (journal.firstChild) journal.prepend(line);
+    else journal.appendChild(line);
+    drawn += 1;
+  }
+
+  function show() {
+    const screen = state.screen;
+    screen.entry = stripEntryDate(screen.entry);
+    entryArea.value = screen.entry;
+    fit(entryArea);
+    renderLists();
+    fillJournal();
+  }
+
+  function saveCurrent() {
+    state.screen = readForm();
+    persist();
+  }
+
+  entryArea.addEventListener("input", () => {
+    fit(entryArea);
+    saveCurrent();
+  });
+
+  function appendName(list, name) {
+    const trimmed = name.trim();
+    if (!trimmed) return list;
+    const current = list.trim();
+    if (!current) return trimmed;
+    return current.replace(/,\s*$/, "") + ", " + trimmed;
+  }
+
+  document.querySelectorAll("textarea[data-list]").forEach((input) => {
+    input.addEventListener("input", () => fit(input));
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      const section = input.dataset.list;
+      const screen = state.screen;
+      screen[section] = appendName(screen[section], name);
+      screen.descriptions[section].push("");
+      screen.counts[section].push(0);
+      input.value = "";
+      fit(input);
+      persist();
+      renderLists();
+    });
+  });
+
+  function habitSubmitLine(screen) {
+    const habits = namesFrom(screen.habits);
+    const goals = namesFrom(screen.goals);
+    ensureParallel(screen, "habits", habits.length);
+    ensureParallel(screen, "goals", goals.length);
+    const picked = [];
+    habits.forEach((name, i) => {
+      if (!selected.has(selectionKey("habits", i))) return;
+      screen.counts.habits[i] += 1;
+      picked.push(name + "(" + screen.counts.habits[i] + ")");
+      const description = screen.descriptions.habits[i] || "";
+      goals.forEach((goalName, goalIndex) => {
+        if (!descriptionCalls(description, goalName)) return;
+        screen.counts.goals[goalIndex] += 1;
+      });
+    });
+    return picked.join(", ");
+  }
+
+  submitBtn.addEventListener("click", () => {
+    const current = readForm();
+    const habitLine = habitSubmitLine(current);
+    selected.clear();
+    const typed = current.entry;
+    current.entry = "";
+    state.screen = current;
+    let journalText = dateLine() + "\n";
+    if (habitLine) journalText += habitLine + "\n";
+    if (typed) journalText += typed;
+    prependJournalEntry(journalText);
+    entryArea.value = "";
+    fit(entryArea);
+    renderLists();
+    persist();
+    entryArea.focus();
+    entryArea.selectionStart = entryArea.selectionEnd = entryArea.value.length;
+  });
+
+  document.querySelectorAll("h1[data-heading]").forEach((heading) => {
+    const toggle = () => {
+      const section = heading.dataset.heading;
+      openSection = openSection === section ? null : section;
+      renderLists();
+    };
+    heading.addEventListener("click", toggle);
+    heading.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      toggle();
+    });
+  });
+
+  window.addEventListener("scroll", revealJournal);
+  persist();
+  show();
+</script>
+</body>
+</html>
